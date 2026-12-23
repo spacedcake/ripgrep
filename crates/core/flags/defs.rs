@@ -130,7 +130,6 @@ pub(super) const FLAGS: &[&dyn Flag] = &[
     &RegexSizeLimit,
     &Replace,
     &SearchZip,
-    &Session,
     &SmartCase,
     &Sort,
     &Sortr,
@@ -156,39 +155,6 @@ pub(super) const FLAGS: &[&dyn Flag] = &[
     &NoPcre2Unicode,
     &SortFiles,
 ];
-
-/// --session
-#[derive(Debug)]
-struct Session;
-
-impl Flag for Session {
-    fn is_switch(&self) -> bool {
-        true
-    }
-    fn name_long(&self) -> &'static str {
-        "session"
-    }
-    fn doc_category(&self) -> Category {
-        Category::OtherBehaviors
-    }
-    fn doc_short(&self) -> &'static str {
-        "Search an in-memory snapshot using JSON lines on stdin."
-    }
-    fn doc_long(&self) -> &'static str {
-        r"
-Load the selected directories once. After the ready response, send one JSON
-array of search arguments per line, without paths. A JSON string is a compact
-fixed-string search with \flag{agent}. Send [] to rebuild after edits.
-Each search returns a JSON object with code and output. EOF ends the session.
-The snapshot does not track filesystem changes automatically.
-"
-    }
-    fn update(&self, _: FlagValue, args: &mut LowArgs) -> anyhow::Result<()> {
-        args.session = true;
-        args.mode.update(Mode::Files);
-        Ok(())
-    }
-}
 
 /// -K/--agent
 #[derive(Debug)]

@@ -17,7 +17,6 @@ mod haystack;
 mod index;
 mod logger;
 mod search;
-mod session;
 
 // Since Rust no longer uses jemalloc by default, ripgrep will, by default,
 // use the system allocator. On Linux, this would normally be glibc's
@@ -95,10 +94,6 @@ fn run(result: crate::flags::ParseResult<HiArgs>) -> anyhow::Result<ExitCode> {
         ParseResult::Special(mode) => return special(mode),
         ParseResult::Ok(args) => args,
     };
-    if args.session {
-        session::run(&args)?;
-        return Ok(ExitCode::SUCCESS);
-    }
     let matched = match args.mode() {
         Mode::Search(_) if !args.matches_possible() => false,
         Mode::Search(mode) if args.threads() == 1 => search(&args, mode)?,

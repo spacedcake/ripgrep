@@ -43,33 +43,6 @@ redirecting stdout to a file and other unsupported cases use ordinary
 search. Use `--debug` to see hits and fallback reasons. As with a live walk,
 concurrent edits do not give a point-in-time snapshot.
 
-### Repeated searches from an agent
-
-Start `rg --session .` in a repository, keep the child process running, and
-read its first JSON line for the file and byte counts. Send one UTF-8 JSON
-line per request on stdin. For example:
-
-```jsonl
-"getOrCreateModel"
-["-nw","getOrCreateModel"]
-["-K","-g","*.ts","class\\s+TextModel"]
-["-l","-F","ITextModelService"]
-[]
-```
-
-A string is shorthand for `-KF -e STRING`. An array contains search arguments
-without paths. Each reply contains a ripgrep exit code and the output string
-(or a byte array named `bytes` for non-UTF-8 output). Code 2 includes an
-error message. Results are in path order. Use `-l`, `-c` or `-m` for broad
-queries since each response is buffered in memory. Close stdin to exit.
-
-**The snapshot stays fixed until you send `[]` to refresh it.** Wait for
-the new ready response before searching changed files. Set traversal options
-and directory roots at startup. Query globs and types only narrow the loaded
-files. The snapshot has a 1 GiB input limit plus memory for the index.
-For a single query or a live view of disk, use ordinary ripgrep.
-The optional snapshot uses only process memory.
-
 ripgrep is a line-oriented search tool that recursively searches the current
 directory for a regex pattern. By default, ripgrep will respect gitignore rules
 and automatically skip hidden files/directories and binary files. (To disable

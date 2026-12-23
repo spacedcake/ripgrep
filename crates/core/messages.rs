@@ -137,11 +137,6 @@ pub(crate) fn errored() -> bool {
     ERRORED.load(Ordering::Relaxed)
 }
 
-/// Start a fresh traversal after a session refresh, including failed ones.
-pub(crate) fn clear_errors() {
-    ERRORED.store(false, Ordering::Relaxed);
-}
-
 /// Indicate that ripgrep has come across a non-fatal error.
 ///
 /// Callers should not use this directly. Instead, it is called automatically

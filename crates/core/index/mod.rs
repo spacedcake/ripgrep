@@ -71,15 +71,11 @@ impl Plan {
             let Some(regex) = regex else {
                 return Ok(None);
             };
-            let hashed =
-                |s: &[u8]| format::keys(s).take(24).collect::<Vec<_>>();
-            let needles = if let Some(needle) =
-                regex.required_literal().filter(|s| s.len() >= 4)
-            {
-                vec![hashed(needle)]
-            } else {
-                regex.index_alternatives().iter().map(|s| hashed(s)).collect()
-            };
+            let needles: Vec<_> = regex
+                .index_alternatives()
+                .iter()
+                .map(|s| format::keys(s).take(24).collect::<Vec<_>>())
+                .collect();
             if needles.is_empty() {
                 return Ok(None);
             }
@@ -276,7 +272,7 @@ fn build(root: &Path, parent: Option<u32>) -> Result<()> {
         prefix: root.to_owned(),
         failed: AtomicBool::new(false),
         bytes: AtomicUsize::new(0),
-        dirs: Mutex::new(vec![]),
+        watched: Mutex::new(vec![]),
         files: Mutex::new(vec![]),
         skipped: Mutex::new(vec![]),
     };
@@ -389,7 +385,7 @@ struct Builder {
     prefix: PathBuf,
     failed: AtomicBool,
     bytes: AtomicUsize,
-    dirs: Mutex<Vec<u64>>,
+    watched: Mutex<Vec<u64>>,
     files: Mutex<Vec<Entry>>,
     skipped: Mutex<Vec<(String, u8)>>,
 }
@@ -399,14 +395,21 @@ impl Builder {
         self.failed.store(true, Ordering::Relaxed);
     }
 
-    fn directory(&self, path: &Path) -> Result<()> {
-        let id = self.journal.dir_id(path)?;
-        if id != self.journal.stamp.root {
-            ensure!(!path.join(".git").try_exists()?, "nested repository");
+    fn watch(&self, id: u64) -> Result<()> {
+        let mut watched = self.watched.lock().unwrap();
+        ensure!(watched.len() < format::MAX_FILES, "too many watched paths");
+        watched.push(id);
+        Ok(())
+    }
+
+    // Changing any hard link to an ignore file can change walk membership.
+    fn watch_rule(&self, entry: &DirEntry) -> Result<()> {
+        if let Some(".gitignore" | ".ignore" | ".rgignore") =
+            entry.file_name().to_str()
+        {
+            let file = journal::source(entry.path())?;
+            self.watch(self.journal.file_id(&file)?)?;
         }
-        let mut dirs = self.dirs.lock().unwrap();
-        ensure!(dirs.len() < format::MAX_FILES, "too many directories");
-        dirs.push(id);
         Ok(())
     }
 
@@ -419,6 +422,7 @@ impl Builder {
     }
 
     fn skip(&self, entry: &DirEntry, hidden: bool) -> Result<()> {
+        self.watch_rule(entry)?;
         let ty = entry.file_type().context("unknown file type")?;
         if !ty.is_dir() && !ty.is_file() {
             return Ok(());
@@ -444,19 +448,17 @@ impl Builder {
         let path = entry.path();
         let ty = entry.file_type().context("unknown file type")?;
         if ty.is_dir() {
-            return self.directory(path);
+            let id = self.journal.dir_id(path)?;
+            if id != self.journal.stamp.root {
+                ensure!(!path.join(".git").try_exists()?, "nested repository");
+            }
+            return self.watch(id);
         }
+        self.watch_rule(entry)?;
         if !ty.is_file() {
             return Ok(());
         }
         let name = self.relative(path)?;
-        // Ignore rules can be whitelisted by another ignore file. Their
-        // contents affect other paths, so never treat them as ordinary edits.
-        if let Some(".gitignore" | ".ignore" | ".rgignore") =
-            path.file_name().and_then(|v| v.to_str())
-        {
-            anyhow::bail!("searchable ignore file");
-        }
         let file = journal::source(path)?;
         let id = self.journal.file_id(&file)?;
         let size = file.metadata()?.len();
@@ -496,7 +498,7 @@ impl Builder {
         let bytes = format::encode(
             self.key,
             self.journal.stamp,
-            self.dirs.into_inner().unwrap(),
+            self.watched.into_inner().unwrap(),
             files,
             self.skipped.into_inner().unwrap(),
         )?;

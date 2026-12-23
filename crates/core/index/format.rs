@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::journal::{Journal, Stamp};
 
-const MAGIC: &[u8; 8] = b"RGIDX002";
+const MAGIC: &[u8; 8] = b"RGIDX003";
 const MIN_LOG: u32 = 6;
 const MAX_LOG: u32 = 18;
 const LOGS: std::ops::RangeInclusive<u32> = MIN_LOG..=MAX_LOG;
@@ -61,12 +61,12 @@ impl Entry {
 pub(super) fn encode(
     key: u64,
     stamp: Stamp,
-    mut dirs: Vec<u64>,
+    mut watched: Vec<u64>,
     mut files: Vec<Entry>,
     skipped: Vec<(String, u8)>,
 ) -> Result<Vec<u8>> {
-    dirs.sort_unstable();
-    dirs.dedup();
+    watched.sort_unstable();
+    watched.dedup();
     files.sort_unstable_by_key(|f| f.bits.len());
     let mut ids: Vec<_> =
         files.iter().enumerate().map(|(i, f)| (f.id, i as u32)).collect();
@@ -78,9 +78,9 @@ pub(super) fn encode(
     out.extend_from_slice(&stamp.serial.to_le_bytes());
     out.extend_from_slice(&stamp.journal.to_le_bytes());
     out.extend_from_slice(&stamp.next.to_le_bytes());
-    out.extend_from_slice(&(dirs.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(watched.len() as u32).to_le_bytes());
     out.extend_from_slice(&(files.len() as u32).to_le_bytes());
-    for id in dirs {
+    for id in watched {
         out.extend_from_slice(&id.to_le_bytes());
     }
     for (id, i) in ids {
@@ -194,6 +194,11 @@ impl<'a> Pages<'a> {
         Ok(u64::from_le_bytes(self.get(i, 8)?.try_into().unwrap()))
     }
 
+    fn contains(&mut self, base: usize, len: usize, id: u64) -> Result<bool> {
+        let i = self.find(base, 8, len, id)?;
+        Ok(i < len && self.u64(base + i * 8)? == id)
+    }
+
     fn find(
         &mut self,
         base: usize,
@@ -233,11 +238,11 @@ pub(super) fn lookup(
         journal: pages.u64(28)?,
         next: pages.u64(36)? as i64,
     };
-    let ndirs = pages.u32(44)?;
+    let nwatched = pages.u32(44)?;
     let count = pages.u32(48)?;
-    ensure!(ndirs <= MAX_FILES && count <= MAX_FILES, "invalid file count");
-    let dirs = 52;
-    let ids = dirs + 8 * ndirs;
+    ensure!(nwatched <= MAX_FILES && count <= MAX_FILES, "invalid file count");
+    let watched = 52;
+    let ids = watched + 8 * nwatched;
     let offsets = ids + 12 * count;
     let paths = offsets + 4 * (count + 1);
     let path_bytes = pages.u32(offsets + count * 4)?;
@@ -247,6 +252,10 @@ pub(super) fn lookup(
     // Replayed content edits bypass the old filter, including every hard
     // link to the changed file. A change in membership triggers a new walk.
     journal.replay(stamp, |change| {
+        ensure!(
+            !pages.contains(watched, nwatched, change.id)?,
+            "directory or ignore file changed"
+        );
         let mut i = pages.find(ids, 12, count, change.id)?;
         if i < count && pages.u64(ids + i * 12)? == change.id {
             ensure!(change.content_only(), "file membership changed");
@@ -256,13 +265,10 @@ pub(super) fn lookup(
             }
             ensure!(selected.len() <= 128, "many file edits");
         } else {
-            for id in [change.parent, change.id] {
-                let j = pages.find(dirs, 8, ndirs, id)?;
-                ensure!(
-                    j == ndirs || pages.u64(dirs + j * 8)? != id,
-                    "directory membership changed"
-                );
-            }
+            ensure!(
+                !pages.contains(watched, nwatched, change.parent)?,
+                "directory membership changed"
+            );
         }
         Ok(())
     })?;

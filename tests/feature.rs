@@ -1,6 +1,64 @@
 use crate::hay::{SHERLOCK, SHERLOCK_CRLF};
 use crate::util::{Dir, TestCommand, sort_lines};
 
+// A later process must see the new contents even if size and mtime agree.
+#[cfg(windows)]
+#[test]
+fn index_observes_edits() {
+    let dir = Dir::new("index_observes_edits");
+    dir.create_dir("repo/.git");
+    for i in 0..32 {
+        dir.create(format!("repo/{i}.rs"), "unchanged\n");
+    }
+    dir.create("repo/test.rs", "old_marker\n");
+    dir.create("repo/hidden.rs", "hidden_marker\n");
+    dir.create("repo/rules.txt", "hidden.rs\n");
+    std::fs::hard_link(
+        dir.path().join("repo/rules.txt"),
+        dir.path().join("repo/.gitignore"),
+    )
+    .unwrap();
+    let path = dir.path().join("repo/test.rs");
+    let time = path.metadata().unwrap().modified().unwrap();
+    let rg = || {
+        let mut cmd = dir.bin();
+        cmd.current_dir(dir.path().join("repo"))
+            .env_remove("RIPGREP_CONFIG_PATH")
+            .env_remove("RIPGREP_INDEX")
+            .env("RIPGREP_INDEX_DIR", dir.path().join("index"));
+        cmd
+    };
+    let build = rg().args(["--rg-index-build-v2", "."]).output().unwrap();
+    let query = |pattern: &str| {
+        rg().args(["--debug", "-j2", "-F", pattern, "."]).output().unwrap()
+    };
+    let before = query("old_marker");
+    assert!(before.status.success());
+    // NTFS journaling may be unavailable on the test volume.
+    if build.status.success() {
+        assert!(
+            String::from_utf8_lossy(&before.stderr).contains("index hit:")
+        );
+    }
+    dir.create("repo/test.rs", "new_marker\n");
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert_eq!(query("old_marker").status.code(), Some(1));
+    let after = query("new_marker");
+    assert!(after.status.success());
+    let text = String::from_utf8_lossy(&after.stdout);
+    assert!(text.contains("test.rs:new_marker"));
+
+    // A rule edited through another name changes the set of files to search.
+    assert_eq!(query("hidden_marker").status.code(), Some(1));
+    dir.create("repo/rules.txt", "public.rs\n");
+    assert!(query("hidden_marker").status.success());
+}
+
 rgtest!(agent_output, |dir: Dir, mut cmd: TestCommand| {
     dir.create("sample", "  alpha\nbeta\n\talpha\n");
     cmd.arg("--agent").arg("alpha").arg("sample");

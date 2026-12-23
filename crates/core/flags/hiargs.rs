@@ -101,7 +101,6 @@ pub(crate) struct HiArgs {
     regex_size_limit: Option<usize>,
     replace: Option<BString>,
     search_zip: bool,
-    pub(crate) session: bool,
     sort: Option<SortMode>,
     stats: Option<grep::printer::Stats>,
     stop_on_nonmatch: bool,
@@ -153,59 +152,7 @@ impl HiArgs {
         Some(!ty.is_ignore() && (kind != HIDDEN || ty.is_whitelist()))
     }
 
-    pub(crate) fn session_query(raw: Vec<String>) -> anyhow::Result<HiArgs> {
-        let mut low = super::parse::parse_low_raw(raw)?;
-        anyhow::ensure!(
-            low.special.is_none()
-                && matches!(low.mode, Mode::Search(_))
-                && !low.session
-                && !low.stats
-                && low.sort.is_none()
-                && low.pre.is_none()
-                && !low.search_zip
-                && low.hostname_bin.is_none()
-                && low
-                    .patterns
-                    .iter()
-                    .all(|p| matches!(p, PatternSource::Regexp(_)))
-                && low
-                    .inputs
-                    .iter()
-                    .all(|p| matches!(p, InputSource::PositionalArgument(_)))
-                && low.inputs.len() == usize::from(low.patterns.is_empty()),
-            "expected search arguments without paths, external commands, pattern files, statistics or sorting",
-        );
-        anyhow::ensure!(
-            !low.follow
-                && !low.hidden
-                && !low.no_ignore_dot
-                && !low.no_ignore_vcs
-                && !low.no_ignore_parent
-                && !low.no_ignore_global
-                && !low.no_ignore_exclude
-                && !low.no_ignore_files
-                && !low.no_require_git
-                && !low.one_file_system
-                && low.ignore_file.is_empty()
-                && low.max_filesize.is_none()
-                && low.max_depth.is_none()
-                && !low.ignore_file_case_insensitive,
-            "set traversal flags when starting the session",
-        );
-        // The protocol owns stdin. Force directory defaults and let a single
-        // printer handle inter-file separators, including headings.
-        low.inputs.push(InputSource::PositionalArgument(".".into()));
-        low.threads = Some(1);
-        Self::from_low_args(low)
-    }
-
-    pub(crate) fn session_literal<'a>(
-        &self,
-        matcher: &'a PatternMatcher,
-    ) -> Option<&'a [u8]> {
-        self.filterable_regex(matcher)?.required_literal()
-    }
-
+    #[cfg(windows)]
     pub(crate) fn filterable_regex<'a>(
         &self,
         matcher: &'a PatternMatcher,
@@ -229,11 +176,6 @@ impl HiArgs {
         }
     }
 
-    pub(crate) fn session_includes(&self, path: &Path) -> bool {
-        !self.globs.matched(path, false).is_ignore()
-            && !self.types.matched(path, false).is_ignore()
-    }
-
     /// Convert low level arguments into high level arguments.
     ///
     /// This process can fail for a variety of reasons. For example, invalid
@@ -246,19 +188,6 @@ impl HiArgs {
         // sure if this is the right thing to do. We could silently "not sort"
         // as well. If we wanted to go that route, then we could just set
         // `low.sort = None` if `supported()` returns an error.
-        if low.session {
-            anyhow::ensure!(
-                matches!(low.mode, Mode::Files)
-                    && low
-                        .inputs
-                        .iter()
-                        .all(|p| !p.is_stdin() && !p.is_optional_flag())
-                    && low.patterns.is_empty()
-                    && low.pre.is_none()
-                    && !low.search_zip,
-                "start a session with directory paths and traversal options only"
-            );
-        }
         if let Some(ref sort) = low.sort {
             sort.supported()?;
         }
@@ -421,13 +350,11 @@ impl HiArgs {
             || low.search_zip
             || stats.is_some()
             || !matches!(low.mmap, MmapMode::Auto)
-            || low.session
             || paths.paths.len() != 1
             || paths.is_one_file);
         Ok(HiArgs {
             #[cfg(windows)]
             index_eligible,
-            session: low.session,
             mode: low.mode,
             patterns,
             paths,

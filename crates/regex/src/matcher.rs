@@ -132,20 +132,7 @@ impl RegexMatcherBuilder {
             literal,
             count_hint,
             #[cfg(windows)]
-            alternatives: if required_literal(chir.hir())
-                .is_some_and(|s| s.len() >= 4)
-            {
-                None
-            } else {
-                folded_needles(chir.hir()).map(Into::into)
-            },
-            required: if matches!(chir.hir().kind(), HirKind::Literal(_)) {
-                None
-            } else {
-                required_literal(chir.hir())
-                    .filter(|s| s.len() >= 4)
-                    .map(|s| std::sync::Arc::from(&s[..s.len().min(64)]))
-            },
+            alternatives: folded_needles(chir.hir()).map(Into::into),
         })
     }
 
@@ -426,22 +413,6 @@ impl RegexMatcherBuilder {
     }
 }
 
-/// Return a literal that every match must contain, even in the presence of
-/// assertions, captures and mandatory repetition. Avoid descending through
-/// alternations or optional expressions, where one branch might omit it.
-fn required_literal(hir: &regex_syntax::hir::Hir) -> Option<&[u8]> {
-    use regex_syntax::hir::HirKind;
-    match hir.kind() {
-        HirKind::Literal(lit) => Some(&lit.0),
-        HirKind::Capture(cap) => required_literal(&cap.sub),
-        HirKind::Repetition(rep) if rep.min > 0 => required_literal(&rep.sub),
-        HirKind::Concat(parts) => {
-            parts.iter().filter_map(required_literal).max_by_key(|s| s.len())
-        }
-        _ => None,
-    }
-}
-
 /// Collect a bounded disjunction of required strings for an ASCII-folded
 /// prefilter. Keep non-ASCII alternatives (e.g. Kelvin sign and long s).
 /// An unsupported atom breaks a run. An unsupported branch rules out
@@ -561,7 +532,6 @@ pub struct RegexMatcher {
     count_hint: Option<grep_matcher::LineCountHint>,
     #[cfg(windows)]
     alternatives: Option<std::sync::Arc<[Vec<u8>]>>,
-    required: Option<std::sync::Arc<[u8]>>,
     literal: Option<std::sync::Arc<bstr::Finder<'static>>>,
     /// A set of bytes that will never appear in a match.
     non_matching_bytes: ByteSet,
@@ -573,11 +543,6 @@ impl RegexMatcher {
     #[cfg(windows)]
     pub fn index_alternatives(&self) -> &[Vec<u8>] {
         self.alternatives.as_deref().unwrap_or_default()
-    }
-
-    /// Returns a sequence of bytes required in every match, when known.
-    pub fn required_literal(&self) -> Option<&[u8]> {
-        self.literal.as_ref().map(|f| f.needle()).or(self.required.as_deref())
     }
 
     /// Create a new matcher from the given pattern using the default
