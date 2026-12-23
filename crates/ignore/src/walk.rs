@@ -1416,6 +1416,10 @@ pub trait ParallelVisitor: Send {
     /// Receives files and directories for the current thread. This is called
     /// once for every directory entry visited by traversal.
     fn visit(&mut self, entry: Result<DirEntry, Error>) -> WalkState;
+
+    /// Observe a skipped entry without descending into it. The second
+    /// argument indicates that only the hidden-file rule skipped it.
+    fn skipped(&mut self, _entry: &DirEntry, _hidden: bool) {}
 }
 
 struct FnBuilder<F> {
@@ -1950,7 +1954,9 @@ impl<'s> Worker<'s> {
         }
         // N.B. See analogous call in the single-threaded implementation about
         // why it's important for this to come before the checks below.
-        if should_skip_entry(ig, &dent) {
+        if should_skip_entry_with(ig, &dent, |hidden| {
+            self.visitor.skipped(&dent, hidden);
+        }) {
             return WalkState::Continue;
         }
         if let Some(ref stdout) = self.skip {
@@ -2140,8 +2146,17 @@ fn skip_filesize(
 }
 
 fn should_skip_entry(ig: &Ignore, dent: &DirEntry) -> bool {
+    should_skip_entry_with(ig, dent, |_| {})
+}
+
+fn should_skip_entry_with(
+    ig: &Ignore,
+    dent: &DirEntry,
+    skipped: impl FnOnce(bool),
+) -> bool {
     let m = ig.matched_dir_entry(dent);
     if m.is_ignore() {
+        skipped(m.inner().is_some_and(|rule| rule.is_hidden()));
         log::debug!("ignoring {}: {:?}", dent.path().display(), m);
         true
     } else if m.is_whitelist() {

@@ -12,6 +12,37 @@ bytes and simple character ranges in blocks. For example, `rg --count-matches
 need full regex semantics use the regular matcher. Speedups depend on match
 density, input and I/O.
 
+### Automatic repository indexes on Windows
+
+Normal parallel searches of a single Git directory can share an index across
+processes on NTFS. The first search runs live. After searching its first
+file, one thread can launch a below-normal-priority child with no inherited
+handles. The child waits for that search to exit (up to 60 seconds) before
+reading files. Other searches continue live until it publishes a complete
+generation by atomic rename. There is no resident service or listening socket.
+
+The cache holds relative paths, file IDs and bit filters, including the names
+of skipped entries needed to apply type and glob overrides. It stores no
+source text or query history. Treat it as private because filenames and
+probable substrings can reveal information. The default directory is
+`%LOCALAPPDATA%\ripgrep\indexes` unless the build sets
+`RIPGREP_INDEX_DEFAULT`. Set `RIPGREP_INDEX_DIR` to a private absolute
+directory outside the searched tree to relocate it. Set `RIPGREP_INDEX=0`
+to disable it. Remove the cache when workers are idle to reclaim space.
+Each generation is limited to 256 MiB and one million files. A rebuild can
+temporarily use space for both generations. Different directory roots have
+distinct generations. There is no global eviction policy.
+
+On later searches, ripgrep consults the NTFS change journal. Changed files
+bypass the filter. Changes to membership or ignore rules, a journal gap,
+a damaged page or an unsupported filesystem lead to a live walk. Eligible
+patterns supply mandatory four-byte sequences. File types and globs can
+reuse the same index. Candidate files always go through the live matcher
+and printer. Broad queries, explicit files, custom traversal settings,
+redirecting stdout to a file and other unsupported cases use ordinary
+search. Use `--debug` to see hits and fallback reasons. As with a live walk,
+concurrent edits do not give a point-in-time snapshot.
+
 ### Repeated searches from an agent
 
 Start `rg --session .` in a repository, keep the child process running, and
@@ -37,7 +68,7 @@ the new ready response before searching changed files. Set traversal options
 and directory roots at startup. Query globs and types only narrow the loaded
 files. The snapshot has a 1 GiB input limit plus memory for the index.
 For a single query or a live view of disk, use ordinary ripgrep.
-No daemon, cache files or listening socket are needed.
+The optional snapshot uses only process memory.
 
 ripgrep is a line-oriented search tool that recursively searches the current
 directory for a regex pattern. By default, ripgrep will respect gitignore rules

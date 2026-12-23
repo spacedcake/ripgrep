@@ -268,6 +268,17 @@ impl<W: WriteColor> SearchWorker<W> {
         }
     }
 
+    /// Recheck a candidate from a recursive walk against its live file.
+    #[cfg(windows)]
+    pub(crate) fn search_candidate(
+        &mut self,
+        path: &Path,
+    ) -> io::Result<SearchResult> {
+        self.searcher
+            .set_binary_detection(self.config.binary_implicit.clone());
+        self.search_path(path)
+    }
+
     /// Search bytes saved by a directory session using the normal reader
     /// path, including BOM detection, binary handling and line buffering.
     pub(crate) fn search_snapshot(

@@ -13,6 +13,8 @@ mod messages;
 
 mod flags;
 mod haystack;
+#[cfg(windows)]
+mod index;
 mod logger;
 mod search;
 mod session;
@@ -42,6 +44,16 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 /// Then, as it was, then again it will be.
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(result) = index::worker() {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("rg index worker: {err:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(flags::parse()) {
         Ok(code) => code,
         Err(err) => {
@@ -176,12 +188,21 @@ fn search_parallel(args: &HiArgs, mode: SearchMode) -> anyhow::Result<bool> {
     let matched = AtomicBool::new(false);
     let searched = AtomicBool::new(false);
 
+    let matcher = args.matcher()?;
+    #[cfg(windows)]
+    let plan = index::Plan::prepare(args, &matcher);
     let mut searcher = args.search_worker(
-        args.matcher()?,
+        matcher,
         args.searcher()?,
         args.printer(mode, bufwtr.buffer()),
     )?;
+    #[cfg(windows)]
+    if let index::Plan::Hit(ref paths) = plan {
+        return Ok(index::search(args, paths, &bufwtr, &searcher));
+    }
     args.walk_builder()?.build_parallel().run(|| {
+        #[cfg(windows)]
+        let mut pending = Some(&plan);
         let bufwtr = &bufwtr;
         let stats = &stats;
         let matched = &matched;
@@ -225,6 +246,10 @@ fn search_parallel(args: &HiArgs, mode: SearchMode) -> anyhow::Result<bool> {
                     messages::stderr_path(haystack.path()).display(),
                     err
                 );
+            }
+            #[cfg(windows)]
+            if let Some(request) = pending.take() {
+                request.started();
             }
             if matched.load(Ordering::SeqCst) && args.quit_after_match() {
                 WalkState::Quit

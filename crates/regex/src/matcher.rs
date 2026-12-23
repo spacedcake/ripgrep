@@ -131,6 +131,14 @@ impl RegexMatcherBuilder {
             non_matching_bytes,
             literal,
             count_hint,
+            #[cfg(windows)]
+            alternatives: if required_literal(chir.hir())
+                .is_some_and(|s| s.len() >= 4)
+            {
+                None
+            } else {
+                folded_needles(chir.hir()).map(Into::into)
+            },
             required: if matches!(chir.hir().kind(), HirKind::Literal(_)) {
                 None
             } else {
@@ -434,6 +442,108 @@ fn required_literal(hir: &regex_syntax::hir::Hir) -> Option<&[u8]> {
     }
 }
 
+/// Collect a bounded disjunction of required strings for an ASCII-folded
+/// prefilter. Keep non-ASCII alternatives (e.g. Kelvin sign and long s).
+/// An unsupported atom breaks a run. An unsupported branch rules out
+/// filtering the alternation entirely.
+#[cfg(windows)]
+fn folded_needles(hir: &regex_syntax::hir::Hir) -> Option<Vec<Vec<u8>>> {
+    use regex_syntax::hir::{Class, HirKind};
+    const MAX: usize = 8;
+    fn quality(set: &[Vec<u8>]) -> usize {
+        set.iter().map(Vec::len).min().unwrap_or(0)
+    }
+    match hir.kind() {
+        HirKind::Capture(c) => return folded_needles(&c.sub),
+        HirKind::Repetition(r) if r.min > 0 => return folded_needles(&r.sub),
+        HirKind::Alternation(arms) if arms.len() <= MAX => {
+            let mut out = vec![];
+            for arm in arms {
+                out.extend(folded_needles(arm)?);
+                if out.len() > MAX {
+                    return None;
+                }
+            }
+            return (quality(&out) >= 4).then_some(out);
+        }
+        HirKind::Literal(s) if s.0.len() >= 4 => {
+            return Some(vec![s.0[..s.0.len().min(32)].to_vec()]);
+        }
+        _ => {}
+    }
+    let HirKind::Concat(parts) = hir.kind() else { return None };
+    let mut best = vec![];
+    let mut run = vec![Vec::new()];
+    for part in parts {
+        let mut atom = vec![];
+        match part.kind() {
+            HirKind::Literal(s) => {
+                atom.push(s.0[..s.0.len().min(32)].to_vec())
+            }
+            HirKind::Class(Class::Unicode(cls)) if cls.ranges().len() <= 3 => {
+                for r in cls.iter() {
+                    if r.start() != r.end() {
+                        atom.clear();
+                        break;
+                    }
+                    let bytes = r
+                        .start()
+                        .to_ascii_lowercase()
+                        .encode_utf8(&mut [0; 4])
+                        .as_bytes()
+                        .to_vec();
+                    if !atom.contains(&bytes) {
+                        atom.push(bytes);
+                    }
+                }
+            }
+            HirKind::Class(Class::Bytes(cls)) if cls.ranges().len() <= 3 => {
+                for r in cls.iter() {
+                    if r.start() != r.end() {
+                        atom.clear();
+                        break;
+                    }
+                    let bytes = vec![r.start().to_ascii_lowercase()];
+                    if !atom.contains(&bytes) {
+                        atom.push(bytes);
+                    }
+                }
+            }
+            _ => {
+                if let Some(set) = folded_needles(part) {
+                    if quality(&set) > quality(&best) {
+                        best = set;
+                    }
+                }
+            }
+        }
+        if atom.is_empty() || run.len() * atom.len() > MAX {
+            run = vec![Vec::new()];
+        }
+        if atom.is_empty() {
+            continue;
+        }
+        let mut next = vec![];
+        for prefix in &run {
+            for suffix in &atom {
+                let mut word = prefix.clone();
+                word.extend_from_slice(
+                    &suffix[..suffix.len().min(32 - prefix.len())],
+                );
+                next.push(word);
+            }
+        }
+        run = next;
+        if quality(&run) > quality(&best) {
+            best.clone_from(&run);
+        }
+        if quality(&best) >= 24 {
+            break;
+        }
+    }
+    (quality(&best) >= 4).then_some(best)
+}
+
 /// An implementation of the `Matcher` trait using Rust's standard regex
 /// library.
 #[derive(Clone, Debug)]
@@ -449,6 +559,8 @@ pub struct RegexMatcher {
     /// of literals.
     fast_line_regex: Option<Regex>,
     count_hint: Option<grep_matcher::LineCountHint>,
+    #[cfg(windows)]
+    alternatives: Option<std::sync::Arc<[Vec<u8>]>>,
     required: Option<std::sync::Arc<[u8]>>,
     literal: Option<std::sync::Arc<bstr::Finder<'static>>>,
     /// A set of bytes that will never appear in a match.
@@ -456,6 +568,13 @@ pub struct RegexMatcher {
 }
 
 impl RegexMatcher {
+    /// Alternatives for an ASCII-case-insensitive file prefilter. If
+    /// non-empty, every match contains at least one of these strings.
+    #[cfg(windows)]
+    pub fn index_alternatives(&self) -> &[Vec<u8>] {
+        self.alternatives.as_deref().unwrap_or_default()
+    }
+
     /// Returns a sequence of bytes required in every match, when known.
     pub fn required_literal(&self) -> Option<&[u8]> {
         self.literal.as_ref().map(|f| f.needle()).or(self.required.as_deref())
@@ -648,6 +767,27 @@ impl RegexCaptures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn index_alternatives_are_mandatory() {
+        let m = RegexMatcher::new("(?i)desk|task").unwrap();
+        for word in ["desk", "deſk", "DESK", "taſK"] {
+            assert!(
+                m.index_alternatives()
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(word.as_bytes()))
+            );
+        }
+        for pat in ["(?i)full|x", "(?i)(foo)?bar", "(?i)desk.*|"] {
+            assert!(
+                RegexMatcher::new(pat)
+                    .unwrap()
+                    .index_alternatives()
+                    .is_empty()
+            );
+        }
+    }
 
     // Test that enabling word matches does the right thing and demonstrate
     // the difference between it and surrounding the regex in `\b`.

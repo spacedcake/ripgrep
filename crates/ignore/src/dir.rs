@@ -61,6 +61,10 @@ impl<'a> IgnoreMatch<'a> {
         IgnoreMatch(IgnoreMatchInner::Types(x))
     }
 
+    pub(crate) fn is_hidden(&self) -> bool {
+        matches!(self.0, IgnoreMatchInner::Hidden)
+    }
+
     fn hidden() -> IgnoreMatch<'static> {
         IgnoreMatch(IgnoreMatchInner::Hidden)
     }

@@ -37,6 +37,8 @@ use crate::{
 /// level arguments aren't created until parsing has completely finished.
 #[derive(Debug)]
 pub(crate) struct HiArgs {
+    #[cfg(windows)]
+    index_eligible: bool,
     binary: BinaryDetection,
     boundary: Option<BoundaryMode>,
     buffer: BufferMode,
@@ -111,6 +113,46 @@ pub(crate) struct HiArgs {
 }
 
 impl HiArgs {
+    #[cfg(windows)]
+    pub(crate) fn index_scope(&self) -> Option<&Path> {
+        self.index_eligible.then(|| self.paths.paths[0].as_path())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn index_filtered(&self) -> bool {
+        !self.globs.is_empty() || !self.types.is_empty()
+    }
+
+    // Return None if an override could open an entire pruned directory.
+    // Use the same precedence as ignore::dir::Ignore::matched.
+    #[cfg(windows)]
+    pub(crate) fn index_accepts(&self, path: &Path, kind: u8) -> Option<bool> {
+        use crate::index::format::{DIR, HIDDEN, IGNORED};
+        let root = &self.paths.paths[0];
+        if !self.globs.is_empty() {
+            for ancestor in path.ancestors().skip(1).take_while(|&p| p != root)
+            {
+                let p = ancestor.strip_prefix(".").unwrap_or(ancestor);
+                if self.globs.matched(p, true).is_ignore() {
+                    return Some(false);
+                }
+            }
+        }
+        let path = path.strip_prefix(".").unwrap_or(path);
+        let glob = self.globs.matched(path, kind == DIR);
+        if kind == DIR {
+            return (!glob.is_whitelist()).then_some(false);
+        }
+        if !glob.is_none() {
+            return Some(glob.is_whitelist());
+        }
+        if kind == IGNORED {
+            return Some(false);
+        }
+        let ty = self.types.matched(path, false);
+        Some(!ty.is_ignore() && (kind != HIDDEN || ty.is_whitelist()))
+    }
+
     pub(crate) fn session_query(raw: Vec<String>) -> anyhow::Result<HiArgs> {
         let mut low = super::parse::parse_low_raw(raw)?;
         anyhow::ensure!(
@@ -161,6 +203,13 @@ impl HiArgs {
         &self,
         matcher: &'a PatternMatcher,
     ) -> Option<&'a [u8]> {
+        self.filterable_regex(matcher)?.required_literal()
+    }
+
+    pub(crate) fn filterable_regex<'a>(
+        &self,
+        matcher: &'a PatternMatcher,
+    ) -> Option<&'a grep::regex::RegexMatcher> {
         // Skipping a nonmatching file must not change output, errors or
         // exit status. Never filter with a raw needle after transcoding.
         if self.invert_match
@@ -174,7 +223,7 @@ impl HiArgs {
             return None;
         }
         match matcher {
-            PatternMatcher::RustRegex(m) => m.required_literal(),
+            PatternMatcher::RustRegex(m) => Some(m),
             #[cfg(feature = "pcre2")]
             PatternMatcher::PCRE2(_) => None,
         }
@@ -353,7 +402,31 @@ impl HiArgs {
             }
         };
 
+        #[cfg(windows)]
+        let index_eligible = !(low.follow
+            || low.hidden
+            || low.no_ignore_dot
+            || low.no_ignore_vcs
+            || low.no_ignore_parent
+            || low.no_ignore_global
+            || low.no_ignore_exclude
+            || low.no_ignore_files
+            || low.no_require_git
+            || low.one_file_system
+            || !low.ignore_file.is_empty()
+            || low.max_filesize.is_some()
+            || low.max_depth.is_some()
+            || low.ignore_file_case_insensitive
+            || low.pre.is_some()
+            || low.search_zip
+            || stats.is_some()
+            || !matches!(low.mmap, MmapMode::Auto)
+            || low.session
+            || paths.paths.len() != 1
+            || paths.is_one_file);
         Ok(HiArgs {
+            #[cfg(windows)]
+            index_eligible,
             session: low.session,
             mode: low.mode,
             patterns,

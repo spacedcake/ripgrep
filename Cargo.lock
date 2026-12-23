@@ -62,6 +62,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -408,10 +417,12 @@ version = "16.0.0"
 dependencies = [
  "anyhow",
  "bstr",
+ "crc32fast",
  "grep",
  "ignore",
  "lexopt",
  "log",
+ "memmap2",
  "serde",
  "serde_derive",
  "serde_json",
@@ -419,6 +430,7 @@ dependencies = [
  "textwrap",
  "tikv-jemallocator",
  "walkdir",
+ "windows-sys",
 ]
 
 [[package]]

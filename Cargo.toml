@@ -62,6 +62,18 @@ serde_json = "1.0.23"
 termcolor = "1.4.0"
 textwrap = { version = "0.16.0", default-features = false }
 
+[target.'cfg(windows)'.dependencies]
+crc32fast = "1.4"
+memmap2 = "0.9.0"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_Threading",
+  "Win32_Security",
+] }
+
 [target.'cfg(all(target_env = "musl", target_pointer_width = "64"))'.dependencies.tikv-jemallocator]
 version = "0.7.0"
 
