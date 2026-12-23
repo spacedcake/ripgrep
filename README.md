@@ -1,5 +1,17 @@
 ripgrep (rg)
 ------------
+This fork adds `-K` (also `--agent`) and accelerates literal searches and
+selected counts. Try `rg -K 'TODO' src` for numbered, trimmed results grouped
+by path without color. Lines longer than 160 columns show a prefix and an
+omission marker. Use `rg -KM0 'TODO' src` to see full lines or `rg -Km5 'TODO' src`
+for up to five matching lines per file. Existing commands need no changes.
+
+On x86-64 with AVX2 and POPCNT, `-c` and `--count-matches` can count single
+bytes and simple character ranges in blocks. For example, `rg --count-matches
+'\d' numbers.txt` uses the fast path on ASCII input. Unicode blocks that
+need full regex semantics use the regular matcher. Speedups depend on match
+density, input and I/O.
+
 ripgrep is a line-oriented search tool that recursively searches the current
 directory for a regex pattern. By default, ripgrep will respect gitignore rules
 and automatically skip hidden files/directories and binary files. (To disable

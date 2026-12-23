@@ -23,6 +23,7 @@ use crate::{
 pub use self::mmap::MmapChoice;
 
 mod core;
+mod count;
 mod glue;
 mod mmap;
 

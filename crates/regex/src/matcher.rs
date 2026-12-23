@@ -81,7 +81,57 @@ impl RegexMatcherBuilder {
         // support it.
         let mut config = self.config.clone();
         config.line_terminator = chir.line_terminator();
-        Ok(RegexMatcher { config, regex, fast_line_regex, non_matching_bytes })
+        // Only specialize an exact literal after all syntax transformations
+        // (case folding, word boundaries and line anchors) have been applied.
+        let literal = match chir.hir().kind() {
+            regex_syntax::hir::HirKind::Literal(lit) if !lit.0.is_empty() => {
+                Some(std::sync::Arc::new(
+                    bstr::Finder::new(&lit.0).into_owned(),
+                ))
+            }
+            _ => None,
+        };
+        use regex_syntax::hir::{HirKind, Look};
+        let count_hint = match chir.hir().kind() {
+            HirKind::Literal(lit) if lit.0.len() == 1 => {
+                Some(grep_matcher::LineCountHint::Byte(lit.0[0]))
+            }
+            HirKind::Class(regex_syntax::hir::Class::Unicode(cls)) => {
+                // In an ASCII block Unicode classes reduce to their ASCII
+                // ranges. The line terminator can split one range in two.
+                let mut ranges =
+                    cls.iter().take_while(|r| r.start().is_ascii());
+                ranges.next().and_then(|first| {
+                    let lo = first.start() as u8;
+                    let mut hi = first.end().min('\x7F') as u8;
+                    if let Some(second) = ranges.next() {
+                        let term = config.line_terminator?.as_byte();
+                        if hi + 1 != term
+                            || second.start() as u8 != term + 1
+                            || ranges.next().is_some()
+                        {
+                            return None;
+                        }
+                        hi = second.end().min('\x7F') as u8;
+                    }
+                    Some(grep_matcher::LineCountHint::AsciiRange(lo, hi))
+                })
+            }
+            HirKind::Empty | HirKind::Look(Look::StartLF | Look::EndLF)
+                if config.line_terminator.is_some() =>
+            {
+                Some(grep_matcher::LineCountHint::EveryLine)
+            }
+            _ => None,
+        };
+        Ok(RegexMatcher {
+            config,
+            regex,
+            fast_line_regex,
+            non_matching_bytes,
+            literal,
+            count_hint,
+        })
     }
 
     /// Build a new matcher from a plain alternation of literals.
@@ -375,6 +425,8 @@ pub struct RegexMatcher {
     /// than `regex`. Typically, this is a single literal or an alternation
     /// of literals.
     fast_line_regex: Option<Regex>,
+    count_hint: Option<grep_matcher::LineCountHint>,
+    literal: Option<std::sync::Arc<bstr::Finder<'static>>>,
     /// A set of bytes that will never appear in a match.
     non_matching_bytes: ByteSet,
 }
@@ -410,6 +462,10 @@ impl Matcher for RegexMatcher {
     type Captures = RegexCaptures;
     type Error = NoError;
 
+    fn line_count_hint(&self) -> Option<grep_matcher::LineCountHint> {
+        self.count_hint
+    }
+
     #[inline]
     fn find_at(
         &self,
@@ -417,6 +473,11 @@ impl Matcher for RegexMatcher {
         at: usize,
     ) -> Result<Option<Match>, NoError> {
         let input = Input::new(haystack).span(at..haystack.len());
+        if let Some(ref finder) = self.literal {
+            return Ok(finder
+                .find(&haystack[at..])
+                .map(|i| Match::new(at + i, at + i + finder.needle().len())));
+        }
         Ok(self.regex.find(input).map(|m| Match::new(m.start(), m.end())))
     }
 
@@ -474,6 +535,11 @@ impl Matcher for RegexMatcher {
         at: usize,
     ) -> Result<Option<usize>, NoError> {
         let input = Input::new(haystack).span(at..haystack.len());
+        if let Some(ref finder) = self.literal {
+            return Ok(finder
+                .find(&haystack[at..])
+                .map(|i| at + i + finder.needle().len()));
+        }
         Ok(self.regex.search_half(&input).map(|hm| hm.offset()))
     }
 

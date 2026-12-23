@@ -514,6 +514,19 @@ impl From<NoError> for std::io::Error {
     }
 }
 
+/// Exact properties that let a searcher count matches in whole buffers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum LineCountHint {
+    /// The pattern is exactly this one byte, with no assertions.
+    Byte(u8),
+    /// On ASCII input, match one byte in this inclusive range, excluding
+    /// the configured line terminator. Other inputs require normal matching.
+    AsciiRange(u8, u8),
+    /// The pattern matches every line, including empty lines.
+    EveryLine,
+}
+
 /// The type of match for a line oriented matcher.
 #[derive(Clone, Copy, Debug)]
 pub enum LineMatchKind {
@@ -544,6 +557,11 @@ pub enum LineMatchKind {
 /// to be able to provide faster variants of some methods; in those cases,
 /// simply override the default implementation.
 pub trait Matcher {
+    /// Return a guaranteed counting shortcut, or none for general patterns.
+    fn line_count_hint(&self) -> Option<LineCountHint> {
+        None
+    }
+
     /// The concrete type of capturing groups used for this matcher.
     ///
     /// If this implementation does not support capturing groups, then set
@@ -1362,6 +1380,11 @@ impl<'a, M: Matcher> Matcher for &'a M {
     #[inline]
     fn non_matching_bytes(&self) -> Option<&ByteSet> {
         (*self).non_matching_bytes()
+    }
+
+    #[inline]
+    fn line_count_hint(&self) -> Option<LineCountHint> {
+        (*self).line_count_hint()
     }
 
     #[inline]

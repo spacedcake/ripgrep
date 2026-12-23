@@ -47,6 +47,7 @@ pub(super) const FLAGS: &[&dyn Flag] = &[
     &Regexp,
     &File,
     &AfterContext,
+    &Agent,
     &BeforeContext,
     &Binary,
     &BlockBuffered,
@@ -154,6 +155,60 @@ pub(super) const FLAGS: &[&dyn Flag] = &[
     &NoPcre2Unicode,
     &SortFiles,
 ];
+
+/// -K/--agent
+#[derive(Debug)]
+struct Agent;
+
+impl Flag for Agent {
+    fn is_switch(&self) -> bool {
+        true
+    }
+    fn name_short(&self) -> Option<u8> {
+        Some(b'K')
+    }
+    fn name_long(&self) -> &'static str {
+        "agent"
+    }
+    fn doc_category(&self) -> Category {
+        Category::Output
+    }
+    fn doc_short(&self) -> &'static str {
+        "Group and shorten results for coding agents."
+    }
+    fn doc_long(&self) -> &'static str {
+        r"
+Print a file heading once, number matching lines, trim indentation and
+disable color. Preview the first 160 columns of long lines, which may
+omit the matching text. All matching lines are still reported.
+.sp
+Equivalent to \fB-Hn --heading --trim --color=never -M160 --max-columns-preview\fP.
+Later flags override these settings. Use \fB-M0\fP for full lines or
+\fB-m5\fP for at most five matching lines per file.
+"
+    }
+
+    fn update(&self, _: FlagValue, args: &mut LowArgs) -> anyhow::Result<()> {
+        args.with_filename = Some(true);
+        args.heading = Some(true);
+        args.line_number = Some(true);
+        args.trim = true;
+        args.color = ColorChoice::Never;
+        args.max_columns = Some(160);
+        args.max_columns_preview = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn test_agent() {
+    let args = parse_low_raw(["-K", "-M0", "--no-heading", "-N"]).unwrap();
+    assert_eq!(None, args.max_columns);
+    assert_eq!(Some(false), args.heading);
+    assert_eq!(Some(false), args.line_number);
+    assert!(args.trim && args.max_columns_preview);
+}
 
 /// -A/--after-context
 #[derive(Debug)]

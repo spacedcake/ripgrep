@@ -639,6 +639,26 @@ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
 impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> {
     type Error = io::Error;
 
+    fn accepts_counts(&self, hint: grep_matcher::LineCountHint) -> bool {
+        use grep_matcher::LineCountHint;
+        matches!(
+            self.summary.config.kind,
+            SummaryKind::Count | SummaryKind::CountMatches
+        ) && (self.stats.is_none()
+            || (matches!(
+                hint,
+                LineCountHint::Byte(_) | LineCountHint::AsciiRange(..)
+            ) && self.matcher.line_count_hint() == Some(hint)))
+    }
+
+    fn matched_counts(&mut self, lines: u64, matches: Option<u64>) {
+        self.match_count += lines;
+        if let Some(ref mut stats) = self.stats {
+            stats.add_matched_lines(lines);
+            stats.add_matches(matches.expect("expected occurrence count"));
+        }
+    }
+
     fn matched(
         &mut self,
         searcher: &Searcher,

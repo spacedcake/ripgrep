@@ -108,6 +108,17 @@ pub trait Sink {
     /// reading data from a file.
     type Error: SinkError;
 
+    /// Whether this sink accepts aggregate counts instead of individual
+    /// line events for the given pattern. Defaults to false.
+    fn accepts_counts(&self, _hint: grep_matcher::LineCountHint) -> bool {
+        false
+    }
+
+    /// Report matching lines and occurrences for a complete block of lines.
+    /// Only called after opting in via `accepts_counts`. For EveryLine,
+    /// only the matching line count is available.
+    fn matched_counts(&mut self, _lines: u64, _matches: Option<u64>) {}
+
     /// This method is called whenever a match is found.
     ///
     /// If multi line is enabled on the searcher, then the match reported here
@@ -225,6 +236,14 @@ pub trait Sink {
 impl<'a, S: Sink> Sink for &'a mut S {
     type Error = S::Error;
 
+    fn accepts_counts(&self, hint: grep_matcher::LineCountHint) -> bool {
+        (**self).accepts_counts(hint)
+    }
+
+    fn matched_counts(&mut self, lines: u64, matches: Option<u64>) {
+        (**self).matched_counts(lines, matches)
+    }
+
     #[inline]
     fn matched(
         &mut self,
@@ -277,6 +296,14 @@ impl<'a, S: Sink> Sink for &'a mut S {
 
 impl<S: Sink + ?Sized> Sink for Box<S> {
     type Error = S::Error;
+
+    fn accepts_counts(&self, hint: grep_matcher::LineCountHint) -> bool {
+        (**self).accepts_counts(hint)
+    }
+
+    fn matched_counts(&mut self, lines: u64, matches: Option<u64>) {
+        (**self).matched_counts(lines, matches)
+    }
 
     #[inline]
     fn matched(

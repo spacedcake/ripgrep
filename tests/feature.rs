@@ -1,6 +1,18 @@
 use crate::hay::{SHERLOCK, SHERLOCK_CRLF};
 use crate::util::{Dir, TestCommand, sort_lines};
 
+rgtest!(agent_output, |dir: Dir, mut cmd: TestCommand| {
+    dir.create("sample", "  alpha\nbeta\n\talpha\n");
+    cmd.arg("--agent").arg("alpha").arg("sample");
+    eqnice!("sample\n1:alpha\n3:alpha\n", cmd.stdout());
+});
+
+rgtest!(count_byte_blocks, |dir: Dir, mut cmd: TestCommand| {
+    dir.create("sample", &format!("{}\n\nx,x\nx", "x".repeat(65537)));
+    cmd.arg("--count-matches").arg("x").arg("sample");
+    eqnice!("65540\n", cmd.stdout());
+});
+
 // See: https://github.com/BurntSushi/ripgrep/issues/1
 rgtest!(f1_sjis, |dir: Dir, mut cmd: TestCommand| {
     dir.create_bytes(

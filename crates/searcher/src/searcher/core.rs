@@ -158,6 +158,10 @@ impl<'s, M: Matcher, S: Sink> Core<'s, M, S> {
         buf: &[u8],
     ) -> Result<bool, S::Error> {
         if self.is_line_by_line_fast() {
+            if self.try_count_block(buf) {
+                self.set_pos(buf.len());
+                return Ok(true);
+            }
             match self.match_by_line_fast(buf)? {
                 FastMatchResult::SwitchToSlow => self.match_by_line_slow(buf),
                 FastMatchResult::Continue => Ok(true),
@@ -166,6 +170,63 @@ impl<'s, M: Matcher, S: Sink> Core<'s, M, S> {
         } else {
             self.match_by_line_slow(buf)
         }
+    }
+
+    fn try_count_block(&mut self, buf: &[u8]) -> bool {
+        use grep_matcher::LineCountHint;
+        let Some(hint) = self.matcher.line_count_hint() else { return false };
+        if !self.sink.accepts_counts(hint)
+            || self.pos() != 0
+            || self.config.max_matches.is_some()
+            || self.config.max_context() != 0
+            || self.config.stop_on_nonmatch
+            || self.config.invert_match
+            || self.config.line_term.is_crlf()
+            || self.matcher.line_terminator() != Some(self.config.line_term)
+        {
+            return false;
+        }
+        // A mapped binary file only checks matched lines after the initial
+        // probe. Let the usual search decide which byte offsets to report.
+        if self.binary {
+            match self.config.binary.0 {
+                BinaryDetection::Quit(b) | BinaryDetection::Convert(b)
+                    if buf.find_byte(b).is_some() =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        let term = self.config.line_term.as_byte();
+        let (lines, matches) = match hint {
+            LineCountHint::EveryLine => {
+                let last =
+                    u64::from(!buf.is_empty() && !buf.ends_with(&[term]));
+                (lines::count(buf, term) + last, None)
+            }
+            LineCountHint::Byte(b) if b != term => {
+                let Some((lines, hits)) =
+                    super::count::range(buf, b, b, term, false)
+                else {
+                    return false;
+                };
+                (lines, Some(hits))
+            }
+            LineCountHint::AsciiRange(lo, hi) => {
+                let Some((lines, hits)) =
+                    super::count::range(buf, lo, hi, term, true)
+                else {
+                    return false;
+                };
+                (lines, Some(hits))
+            }
+            _ => return false,
+        };
+        self.sink.matched_counts(lines, matches);
+        self.count += lines;
+        self.has_matched |= lines != 0;
+        true
     }
 
     pub(crate) fn roll(&mut self, buf: &[u8]) -> usize {
