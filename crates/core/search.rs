@@ -268,6 +268,18 @@ impl<W: WriteColor> SearchWorker<W> {
         }
     }
 
+    /// Search bytes saved by a directory session using the normal reader
+    /// path, including BOM detection, binary handling and line buffering.
+    pub(crate) fn search_snapshot(
+        &mut self,
+        path: &Path,
+        mut bytes: &[u8],
+    ) -> io::Result<SearchResult> {
+        self.searcher
+            .set_binary_detection(self.config.binary_implicit.clone());
+        self.search_reader(path, &mut bytes)
+    }
+
     /// Return a mutable reference to the underlying printer.
     pub(crate) fn printer(&mut self) -> &mut Printer<W> {
         &mut self.printer

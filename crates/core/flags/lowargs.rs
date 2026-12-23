@@ -99,6 +99,7 @@ pub(crate) struct LowArgs {
     pub(crate) regex_size_limit: Option<usize>,
     pub(crate) replace: Option<BString>,
     pub(crate) search_zip: bool,
+    pub(crate) session: bool,
     pub(crate) sort: Option<SortMode>,
     pub(crate) stats: bool,
     pub(crate) stop_on_nonmatch: bool,
